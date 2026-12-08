@@ -248,7 +248,16 @@ class MigrationAgent:
                 EVENTS.emit("model_request", index=index, path=rel, attempt=attempt,
                             purpose="repair", model=self.llm.model)
                 asked = time.time()
-                llm: LLMResult = self.llm.ask(MIGRATE_SYSTEM, prompt)
+                try:
+                    llm: LLMResult = self.llm.ask(MIGRATE_SYSTEM, prompt)
+                except Exception as exc:
+                    # A dead connection or a 4-minute timeout must not end the
+                    # run. The file gets another attempt, then quarantine.
+                    hint = ("The model request failed before a reply arrived. "
+                            "Return the complete file and nothing else.")
+                    result.rollbacks += 1
+                    verdict(attempt, "model_error", type(exc).__name__)
+                    continue
                 self._account(result, llm)
                 EVENTS.emit("model_response", index=index, path=rel, attempt=attempt,
                             purpose="repair", seconds=round(time.time() - asked, 2),
@@ -379,7 +388,10 @@ class MigrationAgent:
         kwargs = {}
         if getattr(self.llm, "supports_json_schema", False):
             kwargs["response_format"] = LESSON_RESPONSE_FORMAT
-        llm = self.llm.ask(LESSON_SYSTEM, prompt, effort="low", max_tokens=1000, **kwargs)
+        try:
+            llm = self.llm.ask(LESSON_SYSTEM, prompt, effort="low", max_tokens=1000, **kwargs)
+        except Exception:
+            return ""
         self._account(result, llm)
         EVENTS.emit("model_response", path=rel, purpose="lesson",
                     input_tokens=llm.input_tokens + llm.cache_read_tokens,

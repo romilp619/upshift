@@ -525,7 +525,7 @@ class Grok:
         body = json.dumps(payload).encode()
         delay = 2.0
         raw = ""
-        for attempt in range(6):
+        for attempt in range(3):
             req = urllib.request.Request(
                 url, data=body, headers=self._headers(), method="POST",
             )
@@ -538,7 +538,7 @@ class Grok:
                 err = RuntimeError(f"{self.error_name} {exc.code} for {self.model}: {detail}")
                 # One migration is a long sequence of calls. A 429 should wait
                 # and continue the same pass, not abort it.
-                if exc.code not in (429, 503) or attempt == 5:
+                if exc.code not in (429, 503) or attempt == 2:
                     raise err from exc
                 wait = delay
                 retry_after = exc.headers.get("Retry-After") if exc.headers else None
@@ -551,7 +551,7 @@ class Grok:
                 delay = min(delay * 2, 60.0)
             except (urllib.error.URLError, TimeoutError, socket.timeout) as exc:
                 reason = getattr(exc, "reason", exc)
-                if attempt == 5:
+                if attempt == 2:
                     raise RuntimeError(
                         f"{self.error_name} request failed for {self.model}: {reason}"
                     ) from exc
