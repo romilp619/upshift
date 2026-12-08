@@ -277,21 +277,55 @@ python -m upshift run --target python-client --config graph+memory
 python -m upshift report
 ```
 
-### Grok on this benchmark
+### Grok 4.7 via Azure AI Foundry (one arm)
 
-The table above is `claude-haiku-5.5:free`. Grok runs through the same agent
-and the same three arms. Record a pass with either `XAI_API_KEY` or Azure AI
-Foundry (`AZURE_AI_ENDPOINT`, `AZURE_AI_API_KEY`, `UPSHIFT_MODEL=grok-4.7`;
-see [Running with Grok](#running-with-grok)):
+The table above is `claude-haiku-5.5:free`, three arms. The Grok run is a
+single `no-entire` arm on the same target and the same pin (`3bcc5d7`), model
+`grok-4.7` through Azure AI Foundry (deployment `grok-4-7`). `graph` and
+`graph+memory` were not started. The arm was stopped at the time limit and
+the run record is `cancelled`. It is not a finished migration.
 
-```bash
-bash scripts/ablation.sh
-python scripts/fill_readme.py
-```
+Run `no-entire-1208-1106-a709`, harness `2fa6393`, pass
+[`evidence/ablations/20261208-1106-2fa6393/`](evidence/ablations/20261208-1106-2fa6393/).
+Recorded summary: **137 / 199** modules importable (from 31 / 199 after the
+codemod), **12 / 62** regression tests passing, 3 files migrated, 4
+quarantines, 12 rollbacks, 8,853.8 s, `total_cost_usd` **0.028**. That cost
+is the measured tokens at the xAI list rate in `upshift/llm.py`. The Azure
+response did not include a dollar amount.
 
-`ablation.sh` writes `evidence/ablations/<pass>/` and, once all three arms
-finish, replaces `evidence/ablation.json`. `fill_readme.py` rewrites the table
-from those run records. Figures in that table have to come from that pass.
+| | Haiku `no-entire` | Grok 4.7 `no-entire` (Azure AI Foundry) |
+|---|---|---|
+| Status | complete | cancelled (stopped at the time limit) |
+| Modules importable | 199 / 199 | 137 / 199 |
+| Green tests | 62 / 62 | 12 / 62 |
+| Files migrated | 22/23 | 3 |
+| Rollbacks | 0 | 12 |
+| Duration | 7.5 min | 8,853.8 s |
+| Input / output tokens | 110,133 / 66,699 | 10,373 / 2,601 |
+
+Token totals are the sum of the file records. The three migrated files:
+
+| File | Modules after | Tests | Input | Output | Seconds |
+|---|---|---|---|---|---|
+| `src/steamship/data/package/package.py` | 116 / 199 | 10 | 2,022 | 683 | 92.71 |
+| `src/steamship/agents/schema/action.py` | 135 / 199 | 12 | 1,575 | 235 | 23.54 |
+| `src/steamship/agents/functional/functions_based.py` | 137 / 199 | 12 | 2,979 | 1,628 | 68.93 |
+
+`src/steamship/agents/llms/steamship_llm.py` redirected to
+`src/steamship/plugin/capabilities.py` (2,215 in, 16 out, 102.26 s). That
+follow-up call had not finished when the arm was stopped, and the unverified
+edit was discarded.
+
+`src/steamship/base/model.py` was quarantined four times. Three of those picks
+recorded **0 tokens** (the calls timed out before a reply). The fourth
+recorded 1,582 in / 39 out and was still quarantined after 3 rollbacks.
+
+| Pick | Seconds | Attempts | Rollbacks | Input | Output |
+|---|---|---|---|---|---|
+| 1 | 2,852.78 | 3 | 3 | 0 | 0 |
+| 2 | 2,489.56 | 3 | 3 | 0 | 0 |
+| 3 | 503.85 | 3 | 3 | 0 | 0 |
+| 4 | 1,340.84 | 3 | 3 | 1,582 | 39 |
 
 ## Failure and recovery
 
@@ -449,10 +483,9 @@ force `api.x.ai`.
   (`evidence/runs/deepseek/`). Both reach 199/199 from 31/199, which is why
   the result is credited to the harness rather than to one model. Costs for
   other models in `BUSINESS.md` are measured token counts at list price.
-  Grok is selectable (`grok-4.7` and the other ids in
-  [Running with Grok](#running-with-grok)); a Grok pass is not part of the
-  recorded evidence until `bash scripts/ablation.sh` has been run with
-  `XAI_API_KEY`.
+  Grok 4.7 was run once, `no-entire` only, through Azure AI Foundry. That
+  arm was stopped at the time limit: 137/199 modules, 12/62 tests, status
+  `cancelled`. See [Grok 4.7 via Azure AI Foundry](#grok-47-via-azure-ai-foundry-one-arm).
 - **62 of 266 tests.** The rest need the hosted Steamship API and can't run
   offline; they're excluded as noise, not cherry-picked. On the wider offline
   suite the migrated code matches the v1 original — 74 passed either way, with
