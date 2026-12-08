@@ -59,7 +59,7 @@ pip install -r requirements.txt
 **2. Check the code and the recorded evidence** (seconds)
 
 ```bash
-python -m pytest tests -q        # 51 passed
+python -m pytest tests -q        # 52 passed
 python -m upshift report         # every recorded run; 6 of 14 complete; the codemod alone at 31/199
 python scripts/incident.py       # the incident found in neatlogs: 7 redirects -> 1, 56/62 -> 62/62 tests
 ```

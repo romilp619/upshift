@@ -9,6 +9,7 @@ structured output.
 from __future__ import annotations
 
 import json
+import socket
 import time
 import urllib.error
 import urllib.request
@@ -441,7 +442,10 @@ class Grok:
     """xAI chat completions. OpenAI-compatible, ``https://api.x.ai/v1``."""
 
     provider = "xai"
-    timeout = 3600  # reasoning models; matches the xAI docs' client timeout
+    # A silent socket is a hung call, not a long answer: completed calls in
+    # this agent return within a couple of minutes. Retry below covers a
+    # timeout without sitting on one request for an hour.
+    timeout = 240
     supports_tools = True
     supports_json_schema = True
     auth = "bearer"
@@ -545,10 +549,14 @@ class Grok:
                         wait = delay
                 time.sleep(wait)
                 delay = min(delay * 2, 60.0)
-            except urllib.error.URLError as exc:
-                raise RuntimeError(
-                    f"{self.error_name} request failed for {self.model}: {exc.reason}"
-                ) from exc
+            except (urllib.error.URLError, TimeoutError, socket.timeout) as exc:
+                reason = getattr(exc, "reason", exc)
+                if attempt == 5:
+                    raise RuntimeError(
+                        f"{self.error_name} request failed for {self.model}: {reason}"
+                    ) from exc
+                time.sleep(delay)
+                delay = min(delay * 2, 30.0)
         try:
             return json.loads(raw)
         except json.JSONDecodeError as exc:

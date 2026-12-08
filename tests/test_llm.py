@@ -130,7 +130,7 @@ def test_grok_request_shape_and_usage(monkeypatch):
     assert req.full_url == "https://api.x.ai/v1/chat/completions"
     assert req.get_method() == "POST"
     assert req.get_header("Authorization") == "Bearer xai-test"
-    assert urllib.request.urlopen.last["timeout"] == 3600
+    assert urllib.request.urlopen.last["timeout"] == 240
     body = json.loads(req.data.decode())
     assert body["model"] == "grok-4.7"
     assert body["messages"] == [
@@ -263,6 +263,24 @@ def test_gateway_claude_does_not_advertise_json_schema():
     gateway = make_client(model="claude-haiku-5-5", base_url="https://tokenharbor.ai")
     assert isinstance(gateway, Claude)
     assert gateway.supports_json_schema is False
+
+
+def test_grok_retries_a_timed_out_socket(monkeypatch):
+    calls = {"n": 0}
+
+    def urlopen(req, timeout=None):
+        calls["n"] += 1
+        assert timeout == 240
+        if calls["n"] == 1:
+            raise TimeoutError("timed out")
+        urlopen.last = {"req": req, "timeout": timeout}
+        return _Body(json.dumps(_completion()).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr("upshift.llm.time.sleep", lambda _seconds: None)
+    result = Grok(model="grok-4.7", api_key="k").ask("s", "u")
+    assert calls["n"] == 2
+    assert result.stop_reason == "end_turn"
 
 
 def test_grok_retries_a_rate_limit_then_reads_the_completion(monkeypatch):
