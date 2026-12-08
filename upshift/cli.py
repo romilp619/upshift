@@ -85,6 +85,12 @@ def cmd_baseline(args):
 
 def cmd_run(args):
     missing = CONFIG.missing()
+    if "XAI_API_KEY" in missing:
+        sys.exit("missing env: XAI_API_KEY (the xAI key for Grok; put it in .env)")
+    if "AZURE_AI_API_KEY" in missing:
+        sys.exit("missing env: AZURE_AI_API_KEY (the Azure AI Foundry key for Grok; put it in .env)")
+    if "AZURE_AI_ENDPOINT" in missing:
+        sys.exit("missing env: AZURE_AI_ENDPOINT (the Foundry project or resource endpoint; put it in .env)")
     if "ANTHROPIC_API_KEY" in missing:
         sys.exit("missing env: ANTHROPIC_API_KEY (the model key; put it in .env)")
     if "NEATLOGS_API_KEY" in missing:
@@ -117,7 +123,8 @@ def cmd_run(args):
 
     obs.init(workflow_name="upshift", tags=[args.config, target.name])
     agent = MigrationAgent(target, config_name=args.config, run_id=args.run_id or "", **flags)
-    print(f"run {agent.run_id}: config={args.config}", flush=True)
+    print(f"run {agent.run_id}: config={args.config} model={CONFIG.model} provider={CONFIG.provider}",
+          flush=True)
     try:
         metrics = agent.run(max_iterations=args.max_iterations,
                             codemod_first=not args.no_codemod)

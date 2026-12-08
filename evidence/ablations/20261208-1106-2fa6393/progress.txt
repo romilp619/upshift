@@ -1,0 +1,11 @@
+pass     20261208-1106-2fa6393
+commit   2fa6393
+model    grok-4.7
+pin      3bcc5d794bf40ec29fba9d661791f691ee367c55
+=== no-entire start 2026-12-08 11:06:10 ===
+=== no-entire cancelled 2026-12-08 13:33:54 ===
+run      no-entire-1208-1106-a709
+status   cancelled
+modules  137/199
+green    12/62
+note     graph and graph+memory were not started. The arm was stopped at the time limit.

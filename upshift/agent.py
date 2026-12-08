@@ -24,9 +24,9 @@ from .config import CONFIG
 from .entire_cli import Entire
 from .events import EVENTS
 from .guard import check as guard_check
-from .llm import Claude, LLMResult
+from .llm import LLMResult, make_client
 from .metrics import FileResult, RunMetrics, harness_version
-from .prompts import LESSON_SYSTEM, MIGRATE_SYSTEM
+from .prompts import LESSON_RESPONSE_FORMAT, LESSON_SYSTEM, MIGRATE_SYSTEM
 from .target import ImportResult, Target
 
 _FENCE = re.compile(r"```(?:python)?\s*\n(.*?)```", re.DOTALL)
@@ -101,7 +101,7 @@ class MigrationAgent:
         self.use_graph = use_graph
         self.use_memory = use_memory
         self.entire = Entire(repo=target.path, use_graph=use_graph, use_search=use_memory)
-        self.llm = Claude()
+        self.llm = make_client()
         self.run_id = run_id or f"{config_name}-{time.strftime('%m%d-%H%M')}-{uuid.uuid4().hex[:4]}"
         self.phase = "imports"
         self.green_expected = int(getattr(target, "green_expected", 0) or 0)
@@ -248,7 +248,16 @@ class MigrationAgent:
                 EVENTS.emit("model_request", index=index, path=rel, attempt=attempt,
                             purpose="repair", model=self.llm.model)
                 asked = time.time()
-                llm: LLMResult = self.llm.ask(MIGRATE_SYSTEM, prompt)
+                try:
+                    llm: LLMResult = self.llm.ask(MIGRATE_SYSTEM, prompt)
+                except Exception as exc:
+                    # A dead connection or a 4-minute timeout must not end the
+                    # run. The file gets another attempt, then quarantine.
+                    hint = ("The model request failed before a reply arrived. "
+                            "Return the complete file and nothing else.")
+                    result.rollbacks += 1
+                    verdict(attempt, "model_error", type(exc).__name__)
+                    continue
                 self._account(result, llm)
                 EVENTS.emit("model_response", index=index, path=rel, attempt=attempt,
                             purpose="repair", seconds=round(time.time() - asked, 2),
@@ -374,7 +383,15 @@ class MigrationAgent:
                   f"## Before\n```python\n{original[:4000]}```\n\n"
                   f"## After\n```python\n{migrated[:4000]}```")
         EVENTS.emit("model_request", path=rel, purpose="lesson", model=self.llm.model)
-        llm = self.llm.ask(LESSON_SYSTEM, prompt, effort="low", max_tokens=1000)
+        # Structured output when the provider implements it (first-party Claude
+        # and Grok). Gateway models keep the plain JSON prompt.
+        kwargs = {}
+        if getattr(self.llm, "supports_json_schema", False):
+            kwargs["response_format"] = LESSON_RESPONSE_FORMAT
+        try:
+            llm = self.llm.ask(LESSON_SYSTEM, prompt, effort="low", max_tokens=1000, **kwargs)
+        except Exception:
+            return ""
         self._account(result, llm)
         EVENTS.emit("model_response", path=rel, purpose="lesson",
                     input_tokens=llm.input_tokens + llm.cache_read_tokens,

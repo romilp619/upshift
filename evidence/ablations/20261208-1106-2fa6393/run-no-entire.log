@@ -1,0 +1,13 @@
+NEATLOGS_API_KEY not set: running without neatlogs tracing
+run no-entire-1208-1106-a709: config=no-entire model=grok-4.7 provider=azure
+start: 31/199 modules importable
+codemod: 11 files changed -> 31/199
+[  1] import ok   src/steamship/data/package/package.py                    imports=116/199 tests=10 att=1 rb=0 92.71s 
+[  2] import ok   src/steamship/agents/schema/action.py                    imports=135/199 tests=12 att=1 rb=0 23.54s 
+[  3] import QUAR src/steamship/base/model.py                              imports=135/199 tests=12 att=3 rb=3 2852.78s 
+[  4] import QUAR src/steamship/base/model.py                              imports=135/199 tests=12 att=3 rb=3 2489.56s 
+[  5] import QUAR src/steamship/base/model.py                              imports=135/199 tests=12 att=3 rb=3 503.85s 
+[  6] import QUAR src/steamship/base/model.py                              imports=135/199 tests=12 att=3 rb=3 1340.84s 
+[  7] import ok   src/steamship/agents/functional/functions_based.py       imports=137/199 tests=12 att=1 rb=0 68.93s 
+[  8] import ->   src/steamship/agents/llms/steamship_llm.py               imports=137/199 tests=12 att=1 rb=0 102.26s root cause is in src/steamship/plugin/capabilities.py
+CANCELLED - unverified edits discarded; the run is recorded as cancelled
