@@ -9,6 +9,7 @@ structured output.
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -517,22 +518,37 @@ class Grok:
         if not self.base_url:
             raise RuntimeError(f"{self.error_name} base URL is not set")
         url = f"{self.base_url}/chat/completions"
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode(),
-            headers=self._headers(),
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                raw = resp.read().decode()
-        except urllib.error.HTTPError as exc:
-            detail = self._redact(exc.read().decode("utf-8", errors="replace")[:2000])
-            raise RuntimeError(f"{self.error_name} {exc.code} for {self.model}: {detail}") from exc
-        except urllib.error.URLError as exc:
-            raise RuntimeError(
-                f"{self.error_name} request failed for {self.model}: {exc.reason}"
-            ) from exc
+        body = json.dumps(payload).encode()
+        delay = 2.0
+        raw = ""
+        for attempt in range(6):
+            req = urllib.request.Request(
+                url, data=body, headers=self._headers(), method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    raw = resp.read().decode()
+                break
+            except urllib.error.HTTPError as exc:
+                detail = self._redact(exc.read().decode("utf-8", errors="replace")[:2000])
+                err = RuntimeError(f"{self.error_name} {exc.code} for {self.model}: {detail}")
+                # One migration is a long sequence of calls. A 429 should wait
+                # and continue the same pass, not abort it.
+                if exc.code not in (429, 503) or attempt == 5:
+                    raise err from exc
+                wait = delay
+                retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                if retry_after:
+                    try:
+                        wait = min(float(retry_after), 60.0)
+                    except ValueError:
+                        wait = delay
+                time.sleep(wait)
+                delay = min(delay * 2, 60.0)
+            except urllib.error.URLError as exc:
+                raise RuntimeError(
+                    f"{self.error_name} request failed for {self.model}: {exc.reason}"
+                ) from exc
         try:
             return json.loads(raw)
         except json.JSONDecodeError as exc:

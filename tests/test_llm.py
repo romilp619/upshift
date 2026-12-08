@@ -265,6 +265,26 @@ def test_gateway_claude_does_not_advertise_json_schema():
     assert gateway.supports_json_schema is False
 
 
+def test_grok_retries_a_rate_limit_then_reads_the_completion(monkeypatch):
+    calls = {"n": 0}
+
+    def urlopen(req, timeout=None):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise urllib.error.HTTPError(
+                req.full_url, 429, "slow", {"Retry-After": "0"},
+                io.BytesIO(b'{"error":"slow down"}'),
+            )
+        urlopen.last = {"req": req, "timeout": timeout}
+        return _Body(json.dumps(_completion()).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr("upshift.llm.time.sleep", lambda _seconds: None)
+    result = Grok(model="grok-4.7", api_key="k").ask("s", "u")
+    assert calls["n"] == 2
+    assert result.text == "print('ok')\n"
+
+
 def test_grok_http_error_names_the_status(monkeypatch):
     monkeypatch.setattr(
         urllib.request, "urlopen",
