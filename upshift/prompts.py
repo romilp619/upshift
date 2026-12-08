@@ -89,3 +89,22 @@ Reply with a single JSON object and nothing else:
 If nothing repo-specific was learned, return {"fact": "", "scope": ""}.
 Do not restate documented Pydantic v1->v2 rules; those are already known.
 """
+
+# Same object the prompt asks for. Sent as response_format on providers that
+# implement JSON-schema structured output (Grok, first-party Claude).
+LESSON_RESPONSE_FORMAT = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "lesson",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {
+                "fact": {"type": "string"},
+                "scope": {"type": "string"},
+            },
+            "required": ["fact", "scope"],
+            "additionalProperties": False,
+        },
+    },
+}

@@ -59,7 +59,7 @@ pip install -r requirements.txt
 **2. Check the code and the recorded evidence** (seconds)
 
 ```bash
-python -m pytest tests -q        # 28 passed
+python -m pytest tests -q        # 47 passed
 python -m upshift report         # every recorded run; 6 of 14 complete; the codemod alone at 31/199
 python scripts/incident.py       # the incident found in neatlogs: 7 redirects -> 1, 56/62 -> 62/62 tests
 ```
@@ -87,7 +87,7 @@ on the target's fork; its commits show every file the agent changed and why.
 **4. Run the agent yourself** (about 7 minutes; needs a model key)
 
 ```bash
-cp .env.example .env             # set ANTHROPIC_API_KEY; NEATLOGS_API_KEY is optional
+cp .env.example .env             # set ANTHROPIC_API_KEY or XAI_API_KEY; NEATLOGS_API_KEY is optional
 python -m upshift run --target python-client --config no-entire --workdir /tmp/upshift-run
 ```
 
@@ -95,7 +95,9 @@ It prints one line per file and ends with `COMPLETE`, or `INCOMPLETE` plus the
 exact modules and tests still failing. It works in its own git worktree, so the
 target clone is left as it was. For Token Harbor or another Anthropic-compatible
 gateway, set `UPSHIFT_BASE_URL` and `UPSHIFT_MODEL` in `.env` (the headline runs
-used `claude-haiku-5.5:free`).
+used `claude-haiku-5.5:free`). For Grok, set `XAI_API_KEY`; with that key alone
+the model defaults to `grok-4.7`. Details are in
+[Running with Grok](#running-with-grok).
 
 **5. The sponsor tools**
 
@@ -267,6 +269,22 @@ python -m upshift run --target python-client --config graph+memory
 python -m upshift report
 ```
 
+### Grok on this benchmark
+
+The table above is `claude-haiku-5.5:free`. Grok runs through the same agent
+and the same three arms. This repository does not include a Grok ablation.
+Record one with `XAI_API_KEY` set and `UPSHIFT_MODEL=grok-4.7` (see
+[Running with Grok](#running-with-grok)):
+
+```bash
+bash scripts/ablation.sh
+python scripts/fill_readme.py
+```
+
+`ablation.sh` writes `evidence/ablations/<pass>/` and, once all three arms
+finish, replaces `evidence/ablation.json`. `fill_readme.py` rewrites the table
+from those run records. Figures in that table have to come from that pass.
+
 ## Failure and recovery
 
 Every rollback is recorded per file in `evidence/runs/*.jsonl` (`attempts`,
@@ -321,7 +339,8 @@ runs here used `claude-haiku-5.5:free` through Token Harbor: the final ablation
 (`evidence/ablation.json`) and the recorded demo run of 12 Oct. An earlier,
 independent pass used `deepseek-v4.1-flash`, also on the free tier
 (`evidence/runs/deepseek/`). Claude-only request features (adaptive thinking,
-effort, prompt caching) are sent only to Claude models.
+effort, prompt caching) are sent only to Claude models. Grok is not reached
+through that gateway URL; see [Running with Grok](#running-with-grok).
 
 cfo.ai reads the telemetry from the MCP server, which runs on AWS at
 `https://44-198-170-139.sslip.io/mcp`: an EC2 instance with Caddy in front for
@@ -333,6 +352,42 @@ localhost, and Caddy proxies to it:
 python -m upshift.mcp_server --host 127.0.0.1 --port 8787 --api-key <secret> --allow-host <your-public-hostname>
 ```
 
+## Running with Grok
+
+Grok is a first-class provider. Upshift calls the xAI API at
+`https://api.x.ai/v1` (OpenAI-compatible chat completions) with the key in
+`XAI_API_KEY`. Tool calls and JSON-schema structured output use the same
+`ask` arguments as Claude. The lesson extracted after a kept edit is requested
+as a JSON schema on Grok and on first-party Claude.
+
+Text model ids, from the xAI model docs: `grok-4.7` (default; the code model),
+`grok-4.6`, `grok-4.5`, `grok-4.3`, `grok-4.20-0309-reasoning`,
+`grok-4.20-0309-non-reasoning`, `grok-4.20-multi-agent-0309`. List prices are
+in `upshift/llm.py` (`XAI_PRICING`). Prompts of 200k tokens or more bill at
+twice those rates.
+
+```bash
+cp .env.example .env
+# set XAI_API_KEY. Leave ANTHROPIC_API_KEY empty and leave UPSHIFT_MODEL
+# unset to default to grok-4.7. Or pin it:
+#   UPSHIFT_MODEL=grok-4.7
+
+python -m upshift run --target python-client --config graph+memory
+```
+
+The same command with the key only in the environment:
+
+```bash
+export XAI_API_KEY
+export UPSHIFT_MODEL=grok-4.7
+python -m upshift run --target python-client --config no-entire --workdir /tmp/upshift-grok
+```
+
+`UPSHIFT_BASE_URL` is the Anthropic-shaped gateway (Token Harbor), not xAI.
+A bare `grok-…` model id always uses `XAI_API_KEY`. `tokenharbor/grok-4.7`
+stays on the gateway. Override the xAI host with `XAI_BASE_URL` only if you
+are pointing at another OpenAI-compatible deployment of these model ids.
+
 ## Layout
 
 | Path | |
@@ -342,7 +397,7 @@ python -m upshift.mcp_server --host 127.0.0.1 --port 8787 --api-key <secret> --a
 | `upshift/entire_cli.py` | Entire Graph and search |
 | `upshift/trails.py` | Entire Trails and runner findings |
 | `upshift/guard.py` | rejects patches that fake progress by deleting tests or assertions |
-| `upshift/llm.py` | model client with token and cost accounting |
+| `upshift/llm.py` | Claude and Grok clients, with token and cost accounting |
 | `upshift/obs.py` | neatlogs instrumentation |
 | `upshift/mcp_server.py` | the telemetry cfo.ai reads |
 | `bench/` | target spec, baseline, codemod diff, Entire config |
@@ -359,6 +414,10 @@ python -m upshift.mcp_server --host 127.0.0.1 --port 8787 --api-key <secret> --a
   (`evidence/runs/deepseek/`). Both reach 199/199 from 31/199, which is why
   the result is credited to the harness rather than to one model. Costs for
   other models in `BUSINESS.md` are measured token counts at list price.
+  Grok is selectable (`grok-4.7` and the other ids in
+  [Running with Grok](#running-with-grok)); a Grok pass is not part of the
+  recorded evidence until `bash scripts/ablation.sh` has been run with
+  `XAI_API_KEY`.
 - **62 of 266 tests.** The rest need the hosted Steamship API and can't run
   offline; they're excluded as noise, not cherry-picked. On the wider offline
   suite the migrated code matches the v1 original — 74 passed either way, with

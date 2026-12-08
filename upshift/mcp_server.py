@@ -30,6 +30,8 @@ MODELS = {
     "deepseek-v4.1-flash": (0.28, 0.42),
     "claude-sonnet-5-5": (2.0, 10.0),
     "claude-opus-5-5": (4.0, 20.0),
+    # xAI list price below 200k prompt tokens. https://docs.x.ai/docs/models
+    "grok-4.7": (2.0, 6.0),
 }
 
 # Measured on steamship-core/python-client - see bench/baseline-python-client.md
@@ -190,6 +192,8 @@ def unit_economics() -> dict:
             "All recorded runs used the free model, so these are token counts priced at "
             "list rates, not invoices. No model other than deepseek-v4.1-flash has been "
             "measured for migration quality.",
+            "grok-4.7 is priced at xAI's published rate below 200k prompt tokens "
+            "($2.00 in / $6.00 out per 1M). No Grok migration run is in the recorded evidence.",
             "Excludes CI compute, Entire/neatlogs subscriptions, failed-attempt retries "
             "and human review.",
         ],

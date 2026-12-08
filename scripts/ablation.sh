@@ -20,7 +20,11 @@ if [ -n "$(git status --porcelain -- upshift scripts bench)" ]; then
 fi
 
 COMMIT=$(git rev-parse --short HEAD)
-MODEL=$(grep -E '^UPSHIFT_MODEL=' .env | cut -d= -f2-)
+MODEL=$(grep -E '^UPSHIFT_MODEL=' .env | cut -d= -f2- || true)
+if [ -z "$MODEL" ]; then
+  # Same default the process uses: grok-4.7 when only XAI_API_KEY is set.
+  MODEL=$(.venv/bin/python -c "from upshift.config import CONFIG; print(CONFIG.model)")
+fi
 PIN=$(.venv/bin/python -c "import yaml;print(yaml.safe_load(open('bench/repos.yaml'))['targets'][0]['commit'])")
 PASS="$(date '+%Y%m%d-%H%M')-${COMMIT}"
 DIR="evidence/ablations/${PASS}"
