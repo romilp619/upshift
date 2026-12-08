@@ -1,9 +1,10 @@
 """Model clients with token and cost accounting.
 
 Claude goes through the Anthropic SDK (optionally a Token Harbor gateway via
-``UPSHIFT_BASE_URL``). Grok goes through the xAI API, which is OpenAI-compatible
-at ``https://api.x.ai/v1``. Both expose the same ``ask`` method: plain text,
-tool calls, and JSON-schema structured output.
+``UPSHIFT_BASE_URL``). Grok goes through the xAI API at ``https://api.x.ai/v1``,
+or through Azure AI Foundry's OpenAI-compatible ``/openai/v1`` route. All three
+expose the same ``ask`` method: plain text, tool calls, and JSON-schema
+structured output.
 """
 from __future__ import annotations
 
@@ -129,6 +130,30 @@ def xai_cost(model: str, fresh: int, cached: int, output: int) -> float:
         out *= 2
         cache *= 2
     return round((fresh * inp + cached * cache + output * out) / 1_000_000, 6)
+
+
+def azure_openai_base(endpoint: str) -> str:
+    """Foundry resource or project URL -> OpenAI-compatible ``/openai/v1`` root.
+
+    Accepts ``https://<resource>.services.ai.azure.com``, a project URL
+    ``.../api/projects/<name>``, or a base that already ends in ``/openai/v1``.
+    """
+    endpoint = (endpoint or "").strip().rstrip("/")
+    if not endpoint:
+        return ""
+    if endpoint.endswith("/openai/v1"):
+        return endpoint
+    return endpoint + "/openai/v1"
+
+
+def azure_deployment_name(model: str) -> str:
+    """Catalog id -> the deployment name Foundry assigns Grok.
+
+    On Foundry, ``grok-4.7`` is deployed as ``grok-4-7``. Ids that are already
+    hyphenated (``grok-4-1-fast-reasoning``) are unchanged. Set
+    ``AZURE_AI_DEPLOYMENT`` when the deployment name does not follow this.
+    """
+    return model.replace(".", "-")
 
 
 def reasoning_effort_for(model: str, effort: str) -> str | None:
@@ -418,6 +443,9 @@ class Grok:
     timeout = 3600  # reasoning models; matches the xAI docs' client timeout
     supports_tools = True
     supports_json_schema = True
+    auth = "bearer"
+    error_name = "xAI API"
+    key_env = "XAI_API_KEY"
 
     def __init__(
         self,
@@ -426,9 +454,16 @@ class Grok:
         api_key: str | None = None,
     ):
         self.model = model or CONFIG.model
-        url = CONFIG.xai_base_url if base_url is None else base_url
-        self.base_url = (url or "https://api.x.ai/v1").rstrip("/")
+        if base_url is None:
+            url = CONFIG.xai_base_url or "https://api.x.ai/v1"
+        else:
+            url = base_url
+        self.base_url = url.rstrip("/")
         self.api_key = CONFIG.xai_api_key if api_key is None else api_key
+
+    def _request_model(self) -> str:
+        """Value of the JSON ``model`` field. Azure sends the deployment name."""
+        return self.model
 
     def ask(
         self,
@@ -461,7 +496,7 @@ class Grok:
         # bounds the visible reply only; reasoning tokens are extra, which is
         # what the agent wants when it caps a migrated file.
         payload: dict = {
-            "model": self.model,
+            "model": self._request_model(),
             "messages": messages,
             "max_completion_tokens": max_tokens,
         }
@@ -478,36 +513,53 @@ class Grok:
 
     def _post(self, payload: dict) -> dict:
         if not self.api_key:
-            raise RuntimeError("XAI_API_KEY is not set")
+            raise RuntimeError(f"{self.key_env} is not set")
+        if not self.base_url:
+            raise RuntimeError(f"{self.error_name} base URL is not set")
         url = f"{self.base_url}/chat/completions"
         req = urllib.request.Request(
             url,
             data=json.dumps(payload).encode(),
-            headers={
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-            },
+            headers=self._headers(),
             method="POST",
         )
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 raw = resp.read().decode()
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")[:2000]
-            raise RuntimeError(f"xAI API {exc.code} for {self.model}: {detail}") from exc
+            detail = self._redact(exc.read().decode("utf-8", errors="replace")[:2000])
+            raise RuntimeError(f"{self.error_name} {exc.code} for {self.model}: {detail}") from exc
         except urllib.error.URLError as exc:
-            raise RuntimeError(f"xAI API request failed for {self.model}: {exc.reason}") from exc
+            raise RuntimeError(
+                f"{self.error_name} request failed for {self.model}: {exc.reason}"
+            ) from exc
         try:
             return json.loads(raw)
         except json.JSONDecodeError as exc:
-            raise RuntimeError(f"xAI API returned non-JSON for {self.model}") from exc
+            raise RuntimeError(f"{self.error_name} returned non-JSON for {self.model}") from exc
+
+    def _headers(self) -> dict:
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+        if self.auth == "api-key":
+            headers["api-key"] = self.api_key
+        else:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        return headers
+
+    def _redact(self, text: str) -> str:
+        if self.api_key and self.api_key in text:
+            return text.replace(self.api_key, "[redacted]")
+        return text
 
     def _parse(self, data: dict) -> LLMResult:
         choices = data.get("choices") or []
         if not choices:
             raise RuntimeError(
-                f"xAI API returned no choices for {self.model}: {json.dumps(data)[:500]}"
+                f"{self.error_name} returned no choices for {self.model}: "
+                f"{self._redact(json.dumps(data)[:500])}"
             )
         choice = choices[0]
         message = choice.get("message") or {}
@@ -550,12 +602,45 @@ class Grok:
         )
 
 
+class AzureGrok(Grok):
+    """Grok on Azure AI Foundry. Same chat body as :class:`Grok`, ``api-key`` auth.
+
+    The Foundry ``model`` field is the deployment name (``grok-4-7``), not the
+    catalog id (``grok-4.7``). ``self.model`` stays the catalog id so pricing
+    and run records still say ``grok-4.7``.
+    """
+
+    provider = "azure"
+    auth = "api-key"
+    error_name = "Azure AI API"
+    key_env = "AZURE_AI_API_KEY"
+
+    def __init__(
+        self,
+        model: str | None = None,
+        base_url: str | None = None,
+        api_key: str | None = None,
+        deployment: str | None = None,
+    ):
+        chosen = model or CONFIG.model
+        endpoint = CONFIG.azure_endpoint if base_url is None else base_url
+        key = CONFIG.azure_api_key if api_key is None else api_key
+        super().__init__(model=chosen, base_url=azure_openai_base(endpoint or ""), api_key=key)
+        explicit = CONFIG.azure_deployment if deployment is None else deployment
+        self.deployment = explicit or azure_deployment_name(chosen)
+
+    def _request_model(self) -> str:
+        return self.deployment
+
+
 def make_client(model: str | None = None, base_url: str | None = None):
     """The client for ``model``, or for the configured default when omitted.
 
-    An explicit model id selects its provider (``grok*`` -> xAI, anything else
-    including ``tokenharbor/grok-4.7`` -> Anthropic). ``UPSHIFT_PROVIDER``
-    applies only to the configured default, so a caller can still force a model.
+    An explicit model id selects its provider from the id alone (``grok*`` ->
+    xAI, anything else including ``tokenharbor/grok-4.7`` -> Anthropic).
+    Azure AI Foundry is selected only for the configured default, when
+    ``UPSHIFT_PROVIDER=azure`` or when ``AZURE_AI_ENDPOINT`` and
+    ``AZURE_AI_API_KEY`` are set and ``XAI_API_KEY`` is not.
     """
     if model is None:
         chosen = CONFIG.model
@@ -563,6 +648,8 @@ def make_client(model: str | None = None, base_url: str | None = None):
     else:
         chosen = model
         provider = resolve_provider(chosen, "")
+    if provider == "azure":
+        return AzureGrok(model=chosen, base_url=base_url)
     if provider == "xai":
         return Grok(model=chosen, base_url=base_url)
     return Claude(model=chosen, base_url=base_url)

@@ -87,6 +87,10 @@ def cmd_run(args):
     missing = CONFIG.missing()
     if "XAI_API_KEY" in missing:
         sys.exit("missing env: XAI_API_KEY (the xAI key for Grok; put it in .env)")
+    if "AZURE_AI_API_KEY" in missing:
+        sys.exit("missing env: AZURE_AI_API_KEY (the Azure AI Foundry key for Grok; put it in .env)")
+    if "AZURE_AI_ENDPOINT" in missing:
+        sys.exit("missing env: AZURE_AI_ENDPOINT (the Foundry project or resource endpoint; put it in .env)")
     if "ANTHROPIC_API_KEY" in missing:
         sys.exit("missing env: ANTHROPIC_API_KEY (the model key; put it in .env)")
     if "NEATLOGS_API_KEY" in missing:

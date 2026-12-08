@@ -21,9 +21,12 @@ from upshift.config import Config  # noqa: E402
 from upshift.llm import (  # noqa: E402
     DEFAULT_GROK_MODEL,
     XAI_PRICING,
+    AzureGrok,
     Claude,
     Grok,
     ToolSpec,
+    azure_deployment_name,
+    azure_openai_base,
     make_client,
     rates,
     reasoning_effort_for,
@@ -391,6 +394,9 @@ def test_claude_plain_ask_does_not_send_tools(monkeypatch):
 
 
 def test_default_model_is_grok_only_when_xai_is_the_only_key(monkeypatch):
+    monkeypatch.delenv("AZURE_AI_API_KEY", raising=False)
+    monkeypatch.delenv("AZURE_AI_ENDPOINT", raising=False)
+    monkeypatch.delenv("AZURE_AI_DEPLOYMENT", raising=False)
     monkeypatch.delenv("UPSHIFT_MODEL", raising=False)
     monkeypatch.delenv("UPSHIFT_PROVIDER", raising=False)
     monkeypatch.setenv("XAI_API_KEY", "xai-test")
@@ -433,18 +439,88 @@ def test_provider_override_and_gateway_grok(monkeypatch):
         Config().provider
 
 
+def _clear_model_keys(monkeypatch):
+    for name in ("XAI_API_KEY", "ANTHROPIC_API_KEY", "AZURE_AI_API_KEY",
+                 "AZURE_AI_ENDPOINT", "AZURE_AI_DEPLOYMENT", "UPSHIFT_PROVIDER",
+                 "UPSHIFT_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+
+
 def test_cli_requires_the_key_for_the_selected_provider(monkeypatch):
     import upshift.cli as cli
 
-    monkeypatch.delenv("XAI_API_KEY", raising=False)
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    _clear_model_keys(monkeypatch)
     monkeypatch.setenv("UPSHIFT_MODEL", "grok-4.7")
-    monkeypatch.delenv("UPSHIFT_PROVIDER", raising=False)
     monkeypatch.setattr(cli, "CONFIG", Config())
     with pytest.raises(SystemExit, match="XAI_API_KEY"):
         cli.cmd_run(SimpleNamespace())
 
-    monkeypatch.delenv("UPSHIFT_MODEL", raising=False)
+    monkeypatch.setenv("UPSHIFT_PROVIDER", "azure")
+    monkeypatch.setenv("AZURE_AI_ENDPOINT", "https://example.services.ai.azure.com/api/projects/demo")
+    monkeypatch.setattr(cli, "CONFIG", Config())
+    with pytest.raises(SystemExit, match="AZURE_AI_API_KEY"):
+        cli.cmd_run(SimpleNamespace())
+
+    _clear_model_keys(monkeypatch)
     monkeypatch.setattr(cli, "CONFIG", Config())
     with pytest.raises(SystemExit, match="ANTHROPIC_API_KEY"):
         cli.cmd_run(SimpleNamespace())
+
+
+def test_azure_request_uses_foundry_route_and_deployment_name(monkeypatch):
+    monkeypatch.setattr(urllib.request, "urlopen", _response(_completion()))
+    project = "https://example.services.ai.azure.com/api/projects/demo"
+    grok = AzureGrok(model="grok-4.7", api_key="azure-test", base_url=project, deployment="")
+    result = grok.ask("system text", "user text", effort="high", tools=[
+        ToolSpec("lookup_symbol", "Find a symbol", {"type": "object", "properties": {}}, strict=True),
+    ], response_format=LESSON_RESPONSE_FORMAT)
+
+    req = urllib.request.urlopen.last["req"]
+    assert req.full_url == project + "/openai/v1/chat/completions"
+    assert req.get_header("Api-key") == "azure-test"
+    assert req.get_header("Authorization") is None
+    body = json.loads(req.data.decode())
+    assert body["model"] == "grok-4-7"
+    assert body["reasoning_effort"] == "high"
+    assert body["tools"][0]["function"]["name"] == "lookup_symbol"
+    assert body["response_format"] == LESSON_RESPONSE_FORMAT
+    assert result.stop_reason == "end_turn"
+    assert grok.model == "grok-4.7"
+    assert grok.deployment == "grok-4-7"
+
+
+def test_azure_deployment_override_and_endpoint_shapes(monkeypatch):
+    assert azure_deployment_name("grok-4.7") == "grok-4-7"
+    assert azure_deployment_name("grok-4-1-fast-reasoning") == "grok-4-1-fast-reasoning"
+    root = "https://example.services.ai.azure.com"
+    assert azure_openai_base(root) == root + "/openai/v1"
+    assert azure_openai_base(root + "/openai/v1/") == root + "/openai/v1"
+    project = root + "/api/projects/demo"
+    assert azure_openai_base(project) == project + "/openai/v1"
+
+    monkeypatch.setattr(urllib.request, "urlopen", _response(_completion()))
+    AzureGrok(model="grok-4.6", api_key="k", base_url=root, deployment="my-grok").ask("s", "u")
+    req = urllib.request.urlopen.last["req"]
+    assert req.full_url == root + "/openai/v1/chat/completions"
+    assert json.loads(req.data.decode())["model"] == "my-grok"
+
+
+def test_azure_is_selected_only_when_it_is_the_configured_host(monkeypatch):
+    _clear_model_keys(monkeypatch)
+    monkeypatch.setenv("AZURE_AI_API_KEY", "azure-test")
+    monkeypatch.setenv("AZURE_AI_ENDPOINT", "https://example.services.ai.azure.com")
+    cfg = Config()
+    assert cfg.model == "grok-4.7"
+    assert cfg.provider == "azure"
+    assert "AZURE_AI_API_KEY" not in cfg.missing()
+
+    monkeypatch.setenv("XAI_API_KEY", "xai-test")
+    assert Config().provider == "xai"
+
+    monkeypatch.setenv("UPSHIFT_PROVIDER", "azure")
+    assert Config().provider == "azure"
+
+    # An explicit model id still builds the direct xAI client.
+    direct = make_client(model="grok-4.7")
+    assert type(direct) is Grok
+    assert direct.base_url == "https://api.x.ai/v1"

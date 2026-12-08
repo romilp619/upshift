@@ -59,7 +59,7 @@ pip install -r requirements.txt
 **2. Check the code and the recorded evidence** (seconds)
 
 ```bash
-python -m pytest tests -q        # 47 passed
+python -m pytest tests -q        # 50 passed
 python -m upshift report         # every recorded run; 6 of 14 complete; the codemod alone at 31/199
 python scripts/incident.py       # the incident found in neatlogs: 7 redirects -> 1, 56/62 -> 62/62 tests
 ```
@@ -213,7 +213,15 @@ Each arm's run record states the commit it ran on, and the driver refused to
 start on uncommitted code. Pass record:
 [`evidence/ablations/20261011-2212-d041a87/`](evidence/ablations/20261011-2212-d041a87/).
 
-ABLATION_TABLE
+| Config | Outcome | Modules importable | Green tests | Files migrated | LLM calls/file | Actual cost/file | Rollbacks |
+|---|---|---|---|---|---|---|---|
+| v2, untouched | - | 31 / 199 | 0 | - | - | - | - |
+| `bump-pydantic` (codemod alone) | incomplete | **31 / 199** | 0 | 11 changed | - | $0 | - |
+| no-entire | **complete** | **199 / 199** | 62 | 22/23 | 1.0 | $0.0000 | 0 |
+| graph | **complete** | **199 / 199** | 62 | 22/23 | 1.0 | $0.0000 | 0 |
+| graph+memory | **complete** | **199 / 199** | 62 | 22/23 | 2.0 | $0.0000 | 0 |
+
+Outcome across these runs: **3 of 3 complete** (100%). A run is complete only when every module imports and no regression test fails; finishing is not the same as migrating.
 
 | | no-entire | graph | graph+memory |
 |---|---|---|---|
@@ -272,9 +280,9 @@ python -m upshift report
 ### Grok on this benchmark
 
 The table above is `claude-haiku-5.5:free`. Grok runs through the same agent
-and the same three arms. This repository does not include a Grok ablation.
-Record one with `XAI_API_KEY` set and `UPSHIFT_MODEL=grok-4.7` (see
-[Running with Grok](#running-with-grok)):
+and the same three arms. Record a pass with either `XAI_API_KEY` or Azure AI
+Foundry (`AZURE_AI_ENDPOINT`, `AZURE_AI_API_KEY`, `UPSHIFT_MODEL=grok-4.7`;
+see [Running with Grok](#running-with-grok)):
 
 ```bash
 bash scripts/ablation.sh
@@ -383,10 +391,37 @@ export UPSHIFT_MODEL=grok-4.7
 python -m upshift run --target python-client --config no-entire --workdir /tmp/upshift-grok
 ```
 
-`UPSHIFT_BASE_URL` is the Anthropic-shaped gateway (Token Harbor), not xAI.
-A bare `grok-…` model id always uses `XAI_API_KEY`. `tokenharbor/grok-4.7`
-stays on the gateway. Override the xAI host with `XAI_BASE_URL` only if you
-are pointing at another OpenAI-compatible deployment of these model ids.
+`UPSHIFT_BASE_URL` is the Anthropic-shaped gateway (Token Harbor), not xAI
+and not Azure. `tokenharbor/grok-4.7` stays on that gateway. Override the
+direct xAI host with `XAI_BASE_URL` only for another OpenAI-compatible
+deployment of these model ids.
+
+### Azure AI Foundry
+
+Grok 4.7 deployed in Microsoft Foundry uses the same client. Set the project
+or resource endpoint and the resource key. Requests go to
+`<endpoint>/openai/v1/chat/completions` with an `api-key` header. Tool calls
+and JSON-schema structured output are the same `ask` arguments as direct xAI.
+
+The chat `model` is the **deployment name**. Foundry names the Grok 4.7
+deployment `grok-4-7` (hyphens), not the catalog id `grok-4.7`. Leave
+`AZURE_AI_DEPLOYMENT` unset and Upshift derives that name; set it when the
+deployment was named something else.
+
+```bash
+# .env
+AZURE_AI_ENDPOINT=https://<resource>.services.ai.azure.com/api/projects/<project>
+AZURE_AI_API_KEY=<foundry-resource-key>
+# AZURE_AI_DEPLOYMENT=grok-4-7
+UPSHIFT_MODEL=grok-4.7
+
+python -m upshift run --target python-client --config graph+memory
+```
+
+With those two Azure variables set and `XAI_API_KEY` empty, a `grok*` model
+uses Foundry without `UPSHIFT_PROVIDER`. Set `UPSHIFT_PROVIDER=azure` to force
+Foundry when a direct xAI key is also present, or `UPSHIFT_PROVIDER=xai` to
+force `api.x.ai`.
 
 ## Layout
 
